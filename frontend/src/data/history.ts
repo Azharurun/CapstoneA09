@@ -86,3 +86,73 @@ export async function fetchHistory(
   }
   return items.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
 }
+
+/**
+ * Mengambil 1 aktivitas terbaru per jenis (occupancy, energy_read, schedules)
+ * untuk kartu "Aktivitas terbaru" di Dashboard (3 baris total, bukan 450 baris).
+ */
+export async function fetchRecentActivity(roomId: number): Promise<HistoryItem[]> {
+  const [occ, eng, sch] = await Promise.all([
+    supabase
+      .from("occupancy")
+      .select("detected_at,person_count")
+      .eq("room_id", roomId)
+      .order("detected_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("energy_read")
+      .select("measured_at,active_power_w")
+      .eq("room_id", roomId)
+      .order("measured_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    supabase
+      .from("schedules")
+      .select("updated_at,day_of_week,start_time,end_time,is_active,courses(course_name)")
+      .eq("room_id", roomId)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ]);
+
+  const items: HistoryItem[] = [];
+  const o = unwrap(occ) as { detected_at: string; person_count: number } | null;
+  if (o) {
+    items.push({
+      time: o.detected_at,
+      type: "cv",
+      typeLabel: "Computer Vision",
+      activity: "Deteksi disimpan",
+      detail: `${o.person_count} orang`,
+    });
+  }
+  const e = unwrap(eng) as { measured_at: string; active_power_w: number } | null;
+  if (e) {
+    items.push({
+      time: e.measured_at,
+      type: "energy",
+      typeLabel: "Energi",
+      activity: "Telemetri diterima",
+      detail: `${(Number(e.active_power_w) / 1000).toFixed(2)} kW`,
+    });
+  }
+  const s = unwrap(sch) as unknown as {
+    updated_at: string;
+    day_of_week: number;
+    start_time: string;
+    end_time: string;
+    is_active: boolean;
+    courses: { course_name: string } | null;
+  } | null;
+  if (s) {
+    items.push({
+      time: s.updated_at,
+      type: "schedule",
+      typeLabel: "Jadwal",
+      activity: s.is_active ? "Jadwal diperbarui" : "Jadwal dinonaktifkan",
+      detail: `${s.courses?.course_name ?? "Mata kuliah"} • ${hariLabel(s.day_of_week)} ${hhmm(s.start_time)}–${hhmm(s.end_time)}`,
+    });
+  }
+  return items.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+}

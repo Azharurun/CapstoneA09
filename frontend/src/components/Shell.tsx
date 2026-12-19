@@ -1,6 +1,7 @@
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../hooks/useAuth";
 import { RoomProvider } from "../hooks/useRoom";
+import { RoomTelemetryProvider } from "../hooks/useRoomTelemetry";
 import Layout from "./Layout";
 
 /** Penjaga rute: wajib login dan profil aktif; lalu menyediakan pilihan ruang. */
@@ -10,7 +11,9 @@ export default function Shell() {
   if (!session || !profile) return <Navigate to="/login" replace />;
   return (
     <RoomProvider>
-      <Layout />
+      <RoomTelemetryProvider>
+        <Layout />
+      </RoomTelemetryProvider>
     </RoomProvider>
   );
 }

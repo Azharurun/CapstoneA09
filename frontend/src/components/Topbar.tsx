@@ -4,7 +4,7 @@ import { useAuth } from "../hooks/useAuth";
 // Judul halaman sama dengan prototipe.
 const TITLES: Record<string, string> = {
   "/": "Dashboard Monitoring",
-  "/okupansi": "Analisis Okupansi",
+  "/okupansi": "Lingkungan",
   "/energi": "Konsumsi Energi",
   "/jadwal": "Jadwal Perkuliahan",
   "/riwayat": "Riwayat & Laporan",

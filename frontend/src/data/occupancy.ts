@@ -9,6 +9,9 @@ export const PERIOD_DAYS: Record<string, number> = {
   "30 hari": 30,
 };
 
+const OCCUPANCY_BUCKET_COLS =
+  "room_id,bucket_local,avg_count,max_count,occupied,avg_fps,samples";
+
 /** Riwayat per jam terbaru (hari ini & sebelumnya). View: occupancy_hourly. */
 export async function fetchOccupancyHourly(
   roomId: number,
@@ -17,7 +20,7 @@ export async function fetchOccupancyHourly(
   return unwrap(
     await supabase
       .from("occupancy_hourly")
-      .select("*")
+      .select(OCCUPANCY_BUCKET_COLS)
       .eq("room_id", roomId)
       .order("bucket_local", { ascending: false })
       .limit(limit),

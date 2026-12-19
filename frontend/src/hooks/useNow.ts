@@ -1,11 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useVisibilityInterval } from "./useVisibilityInterval";
 
-/** Waktu sekarang (ms) yang diperbarui berkala; dipakai untuk "x detik lalu" dan penanda data kedaluwarsa. */
+/** Waktu sekarang (ms) yang diperbarui berkala saat tab terlihat; dipakai untuk "x detik lalu" dan penanda kedaluwarsa. */
 export function useNow(intervalMs = 5000): number {
   const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const t = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(t);
-  }, [intervalMs]);
+  useVisibilityInterval(() => setNow(Date.now()), intervalMs);
   return now;
 }

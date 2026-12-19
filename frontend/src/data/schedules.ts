@@ -1,12 +1,19 @@
 import { supabase, unwrap } from "../lib/supabase";
 import type { Schedule, ScheduleInput } from "../types/database";
 
+const SCHEDULE_COLS =
+  "schedule_id,room_id,course_id,day_of_week,start_time,end_time,pouch,is_active,created_by,created_at,updated_at,courses(course_id,course_code,course_name)";
+
 /** Jadwal kuliah satu ruang beserta nama mata kuliahnya, urut hari lalu jam. Tabel: schedules + courses. */
 export async function fetchSchedules(roomId: number): Promise<Schedule[]> {
   return unwrap(
-    await supabase.from("schedules").select("*, courses(course_id,course_code,course_name)")
-      .eq("room_id", roomId).order("day_of_week").order("start_time"),
-  );
+    await supabase
+      .from("schedules")
+      .select(SCHEDULE_COLS)
+      .eq("room_id", roomId)
+      .order("day_of_week")
+      .order("start_time"),
+  ) as unknown as Schedule[];
 }
 
 /** Mengubah pesan database menjadi kalimat yang jelas bagi pengguna. */

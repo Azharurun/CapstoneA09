@@ -29,13 +29,16 @@ const SOURCE: Record<EnergyPeriod, { view: string; limit: number }> = {
   month: { view: "energy_monthly", limit: 12 }, // maksimal 12 bulan (1 tahun)
 };
 
+const ENERGY_BUCKET_COLS =
+  "room_id,bucket_local,voltage_v,current_a,frequency_hz,active_power_w,energy_kwh,samples";
+
 /**
  * Riwayat energi per jam (hari ini), minggu (hanya 6 bulan sebelumnya),
  * atau bulan (maksimal 1 tahun lalu / sejak tanggal implementasi); terbaru lebih dulu.
  */
 export async function fetchEnergy(roomId: number, period: EnergyPeriod): Promise<EnergyBucket[]> {
   const { view, limit } = SOURCE[period];
-  let q = supabase.from(view).select("*").eq("room_id", roomId);
+  let q = supabase.from(view).select(ENERGY_BUCKET_COLS).eq("room_id", roomId);
 
   if (period === "hour") {
     q = q.gte("bucket_local", `${todayLocal()}T00:00:00`); // hanya hari ini

@@ -156,12 +156,11 @@ export default function Users() {
                     </td>
                     <td className="py-3 px-[13px] whitespace-nowrap">
                       <span
-                        className="inline-block py-0.5 px-2 rounded-md font-bold text-[10px]"
-                        style={
+                        className={`inline-block py-0.5 px-2 rounded-md font-bold text-[10px] ${
                           u.is_active
-                            ? { background: "#e8f7f0", color: "#168873" }
-                            : { background: "#fef2f2", color: "#b54747" }
-                        }
+                            ? "bg-[#e8f7f0] text-teal"
+                            : "bg-[#fef2f2] text-[#b54747]"
+                        }`}
                       >
                         {u.is_active ? "Aktif" : "Nonaktif"}
                       </span>

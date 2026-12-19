@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-import { fetchRoomLatest } from "../data/latest";
 import {
   fetchActiveModelName,
   fetchLatestOccupancy,
@@ -9,14 +7,12 @@ import { useNow } from "../hooks/useNow";
 import { useQuery } from "../hooks/useQuery";
 import { useRealtime } from "../hooks/useRealtime";
 import { useRoom } from "../hooks/useRoom";
+import { useRoomTelemetry } from "../hooks/useRoomTelemetry";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { CONFIG } from "../lib/config";
-import {
-  agoText,
-  hourRange,
-  MONTHS_SHORT,
-  parseLocal,
-} from "../lib/time";
+import { agoText, hourRange, MONTHS_SHORT, parseLocal } from "../lib/time";
 import type { OccupancyBucket } from "../types/database";
+import { isGatewayStale } from "../utils/gatewayHealth";
 
 const MAX_ROWS = 50;
 
@@ -63,54 +59,116 @@ function getDataQuality(
       };
 }
 
+function getLuxQuality(
+  hasValue: boolean,
+  ts: string | null | undefined,
+  isNode2Offline: boolean,
+  gatewayStale: boolean,
+  now: number,
+) {
+  if (!hasValue) {
+    return {
+      label: "Belum ada data",
+      color: "#6d7d91",
+      bg: "#f1f5f9",
+      sub: "belum ada data",
+      dimmed: false,
+    };
+  }
+  if (isNode2Offline || gatewayStale) {
+    return {
+      label: "Data terakhir",
+      color: "#6d7d91",
+      bg: "#f1f5f9",
+      sub: ts ? agoText(ts, now) : "perangkat offline",
+      dimmed: true,
+    };
+  }
+  return {
+    label: "Valid",
+    color: "#168873",
+    bg: "#e8f7f0",
+    sub: ts ? agoText(ts, now) : "data tersedia",
+    dimmed: false,
+  };
+}
+
 export default function Occupancy() {
   const { rooms, room, setRoomId } = useRoom();
   const now = useNow(5000);
 
+  const {
+    latest: envData,
+    latestLoading: envLoading,
+    health: healthData,
+    reloadTelemetry,
+    reloadLatest: reloadEnv,
+  } = useRoomTelemetry();
   const latest = useQuery(
     () => fetchLatestOccupancy(room.room_id),
     [room.room_id],
+    { key: `occ_latest:${room.room_id}`, staleTimeMs: 10_000 },
   );
   const history = useQuery(
     () => fetchOccupancyHourly(room.room_id, MAX_ROWS),
     [room.room_id],
+    { key: `occ_hourly:${room.room_id}`, staleTimeMs: 30_000 },
   );
-  const envQuery = useQuery(
-    () => fetchRoomLatest(room.room_id),
-    [room.room_id],
-  );
-  const model = useQuery(fetchActiveModelName, []);
+  const model = useQuery(fetchActiveModelName, [], {
+    key: "cv_active_model",
+    staleTimeMs: 10 * 60_000,
+  });
 
   const reloadAll = () => {
     void latest.reload();
     void history.reload();
-    void envQuery.reload();
+    void reloadTelemetry();
   };
 
-  useRealtime(["occupancy", "env_read"], room.room_id, reloadAll);
+  // Subscribe terpisah agar event occupancy tidak memicu refetch env, dan hanya event INSERT.
+  useRealtime(
+    ["occupancy"],
+    room.room_id,
+    () => {
+      void latest.reload();
+    },
+    { event: "INSERT" },
+  );
+  useRealtime(
+    ["env_read"],
+    room.room_id,
+    () => {
+      void reloadEnv();
+    },
+    { event: "INSERT" },
+  );
 
-  // Polling otomatis setiap 30 detik untuk riwayat deteksi okupansi
-  useEffect(() => {
-    const id = window.setInterval(reloadAll, 30000);
-    return () => window.clearInterval(id);
-  }, [room.room_id]);
+  // Polling berkala hanya saat tab terlihat untuk data deteksi & riwayat per jam.
+  useVisibilityInterval(() => {
+    void latest.reload();
+    void history.reload();
+  }, 20_000);
 
   const L = latest.data;
-  const envData = envQuery.data;
   const envTemp =
     envData?.temperature_c != null
       ? `${Math.round(envData.temperature_c)} °C`
       : "—";
   const envHumidity =
     envData?.humidity_rh != null ? `${Math.round(envData.humidity_rh)} %` : "—";
-  const lightState = envData?.light_state as
-    | { lux?: number; front?: boolean; back?: boolean; ts?: string }
-    | null
-    | undefined;
+  const lightState = envData?.light_state;
   const envLux = lightState?.lux != null ? `${lightState.lux} Lux` : "Otomatis";
+  const formatLightOnOff = (val: boolean | undefined) =>
+    val == null ? "—" : val ? "Nyala" : "Mati";
+  const lightFront = formatLightOnOff(lightState?.front);
+  const lightBack = formatLightOnOff(lightState?.back);
+  const lightBypass =
+    lightState?.bypass == null ? "—" : lightState.bypass ? "Aktif" : "Nonaktif";
+  const hasLightState =
+    lightState?.front != null ||
+    lightState?.back != null ||
+    lightState?.bypass != null;
 
-  const stale =
-    !L || (now - Date.parse(L.detected_at)) / 1000 > CONFIG.staleSeconds;
   const occQuality = getDataQuality(!!L, L?.detected_at, now);
   const tempQuality = getDataQuality(
     envData?.temperature_c != null,
@@ -122,9 +180,21 @@ export default function Occupancy() {
     envData?.env_at,
     now,
   );
-  const luxQuality = getDataQuality(
+  const node2Health = healthData?.find((h) => h.node === "node2");
+  const isNode2Offline = healthData != null && !node2Health?.online;
+  const gatewayStale =
+    (!envLoading || envData != null) && isGatewayStale(envData, now);
+
+  const luxQuality = getLuxQuality(
     lightState?.lux != null,
     lightState?.ts ?? (lightState?.lux != null ? envData?.env_at : null),
+    isNode2Offline,
+    gatewayStale,
+    now,
+  );
+  const lightQuality = getDataQuality(
+    hasLightState,
+    lightState?.ts ?? (hasLightState ? envData?.env_at : null),
     now,
   );
   const err = latest.error ?? history.error;
@@ -135,7 +205,7 @@ export default function Occupancy() {
       <div className="flex flex-wrap justify-between items-end gap-[14px] mb-4">
         <div>
           <h2 className="text-[16px] md:text-[18px] font-bold text-ink m-0 mb-[5px]">
-            Analisis okupansi
+            Lingkungan
           </h2>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -166,21 +236,7 @@ export default function Occupancy() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-[14px] mb-4">
-        <div className="bg-white border border-line rounded-[14px] p-[19px] shadow-[0_3px_10px_#1a31500a]">
-          <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
-            STATUS RUANG
-          </div>
-          <div className="text-[20px] md:text-[24px] font-extrabold my-[12px] mb-[7px] text-ink">
-            {!L
-              ? "—"
-              : stale
-                ? "Kedaluwarsa"
-                : L.occupied
-                  ? "Terisi"
-                  : "Kosong"}
-          </div>
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-[14px] mb-4">
         <div className="bg-white border border-line rounded-[14px] p-[19px] shadow-[0_3px_10px_#1a31500a]">
           <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
             JUMLAH TERBARU
@@ -213,7 +269,7 @@ export default function Occupancy() {
       </div>
 
       {/* Ringkasan Kondisi Lingkungan Ruangan */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-[14px] mb-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-[14px] mb-4">
         <div className="bg-white border border-line rounded-[14px] p-3.5 sm:p-[19px] shadow-[0_3px_10px_#1a31500a]">
           <div className="flex items-center justify-between gap-2">
             <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
@@ -259,21 +315,73 @@ export default function Occupancy() {
             <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
               INTENSITAS CAHAYA (TSL2561)
             </div>
-            <span
-              className="inline-block py-0.5 px-2 rounded-full font-bold text-[10px] shrink-0"
-              style={{
-                backgroundColor: luxQuality.bg,
-                color: luxQuality.color,
-              }}
-            >
-              {luxQuality.label}
-            </span>
           </div>
-          <div className="text-[20px] md:text-[24px] font-extrabold my-2 sm:my-[12px] mb-[5px] sm:mb-[7px] text-ink">
+          <div
+            className={`text-[20px] md:text-[24px] font-extrabold my-2 sm:my-[12px] mb-[5px] sm:mb-[7px] ${
+              luxQuality.dimmed ? "text-muted opacity-60" : "text-ink"
+            }`}
+          >
             {envLux}
           </div>
-          <div className="text-[10px] text-muted">
-            Pencahayaan otomatis baris depan • {luxQuality.sub}
+          <div className="text-[10px] text-muted">{luxQuality.sub}</div>
+        </div>
+        <div className="bg-white border border-line rounded-[14px] p-3.5 sm:p-[19px] shadow-[0_3px_10px_#1a31500a]">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
+              STATUS LAMPU (Relay)
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 my-2 sm:my-[12px] mb-[5px] sm:mb-[7px]">
+            <div>
+              <div className="text-[10px] text-muted">Depan</div>
+              <div
+                className="text-[16px] md:text-[18px] font-extrabold"
+                style={{
+                  color:
+                    lightState?.front == null
+                      ? "var(--ink)"
+                      : lightState.front
+                        ? "#168873"
+                        : "#6d7d91",
+                }}
+              >
+                {lightFront}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-muted">Belakang</div>
+              <div
+                className="text-[16px] md:text-[18px] font-extrabold"
+                style={{
+                  color:
+                    lightState?.back == null
+                      ? "var(--ink)"
+                      : lightState.back
+                        ? "#168873"
+                        : "#6d7d91",
+                }}
+              >
+                {lightBack}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[10px] text-muted">
+            <span>
+              Bypass:{" "}
+              <strong
+                style={{
+                  color:
+                    lightState?.bypass == null
+                      ? "var(--muted)"
+                      : lightState.bypass
+                        ? "#c98420"
+                        : "#168873",
+                }}
+              >
+                {lightBypass}
+              </strong>
+            </span>
+            <span>{lightQuality.sub}</span>
           </div>
         </div>
       </div>
@@ -283,7 +391,8 @@ export default function Occupancy() {
           Riwayat deteksi terbaru
         </div>
         <div className="text-xs text-muted mb-3">
-          Maksimal {MAX_ROWS} data deteksi per jam terbaru (hari ini &amp; sebelumnya)
+          Maksimal {MAX_ROWS} data deteksi per jam terbaru (hari ini &amp;
+          sebelumnya)
         </div>
         <div className="overflow-x-auto rounded-xl border border-line bg-white mt-3">
           <table className="w-full border-collapse text-xs">
@@ -325,7 +434,7 @@ export default function Occupancy() {
                     {room.room_code}
                   </td>
                   <td className="py-3 px-[13px] whitespace-nowrap">
-                    {Math.round(Number(r.avg_count))}
+                    {r.max_count}
                   </td>
                   <td className="py-3 px-[13px] whitespace-nowrap">
                     <span

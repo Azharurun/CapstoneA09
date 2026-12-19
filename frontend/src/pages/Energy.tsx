@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { EnergyPeriod, fetchEnergy, fetchEnergyRealtime } from "../data/energy";
 import { downloadCsv } from "../data/historyTable";
-import { fetchRoomLatest } from "../data/latest";
 import { useNow } from "../hooks/useNow";
 import { useQuery } from "../hooks/useQuery";
 import { useRealtime } from "../hooks/useRealtime";
 import { useRoom } from "../hooks/useRoom";
+import { useRoomTelemetry } from "../hooks/useRoomTelemetry";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { CONFIG } from "../lib/config";
 import {
   agoText,
@@ -41,33 +42,34 @@ export default function Energy() {
   const [period, setPeriod] = useState<ViewPeriod>("realtime");
   const now = useNow(10000);
   const bucketPeriod: EnergyPeriod = period === "realtime" ? "hour" : period;
+  const { latest: L, latestError, reloadLatest } = useRoomTelemetry();
   const rows = useQuery(
     () => fetchEnergy(room.room_id, bucketPeriod),
     [room.room_id, bucketPeriod],
+    {
+      key: `energy_bucket:${room.room_id}:${bucketPeriod}`,
+      staleTimeMs: bucketPeriod === "hour" ? 20_000 : 5 * 60_000,
+    },
   );
   const realtime = useQuery(
     () => fetchEnergyRealtime(room.room_id, 50),
     [room.room_id],
+    { key: `energy_rt:${room.room_id}`, staleTimeMs: 8_000 },
   );
-  const latest = useQuery(() => fetchRoomLatest(room.room_id), [room.room_id]);
   const reloadAll = () => {
     void realtime.reload();
     void rows.reload();
-    void latest.reload();
+    void reloadLatest();
   };
-  useRealtime(["energy_read"], room.room_id, reloadAll);
+  useRealtime(["energy_read"], room.room_id, reloadAll, { event: "INSERT" });
 
-  // Polling otomatis setiap 10 detik untuk monitoring realtime daya, tegangan, arus, dan frekuensi
-  useEffect(() => {
-    const id = window.setInterval(reloadAll, 10000);
-    return () => window.clearInterval(id);
-  }, [room.room_id, bucketPeriod]);
+  // Polling otomatis saat tab terlihat: 10 dtk untuk mode realtime, 60 dtk untuk agregasi.
+  useVisibilityInterval(reloadAll, period === "realtime" ? 10_000 : 60_000);
 
   const data = rows.data ?? [];
   const rtRows = realtime.data ?? [];
   const latestRead = rtRows[0];
   const first = data[0];
-  const L = latest.data;
   const latestTime = latestRead?.measured_at ?? L?.power_at ?? null;
   const fresh = !latestTime
     ? false
@@ -209,9 +211,9 @@ export default function Energy() {
           </button>
         </div>
       </div>
-      {(rows.error || realtime.error || latest.error) && (
+      {(rows.error || realtime.error || latestError) && (
         <div className="bg-[#fff5e5] text-[#815414] p-[12px_14px] rounded-[10px] text-xs my-3">
-          Gagal memuat data: {rows.error ?? realtime.error ?? latest.error}
+          Gagal memuat data: {rows.error ?? realtime.error ?? latestError}
         </div>
       )}
 
@@ -239,10 +241,9 @@ export default function Energy() {
             TEGANGAN LISTRIK
           </div>
           <div
-            className="text-[20px] md:text-[24px] font-extrabold my-[12px] mb-[7px]"
-            style={{
-              color: voltage == null || voltageOk ? "var(--ink)" : "#c98420",
-            }}
+            className={`text-[20px] md:text-[24px] font-extrabold my-[12px] mb-[7px] ${
+              voltage == null || voltageOk ? "text-ink" : "text-warn"
+            }`}
           >
             {voltage != null ? `${voltage.toFixed(1)} V` : "—"}
           </div>
@@ -270,10 +271,9 @@ export default function Energy() {
             FREKUENSI LISTRIK
           </div>
           <div
-            className="text-[20px] md:text-[24px] font-extrabold my-[12px] mb-[7px]"
-            style={{
-              color: freq == null || freqOk ? "var(--teal)" : "#c98420",
-            }}
+            className={`text-[20px] md:text-[24px] font-extrabold my-[12px] mb-[7px] ${
+              freq == null || freqOk ? "text-teal" : "text-warn"
+            }`}
           >
             {freq != null ? `${freq.toFixed(1)} Hz` : "—"}
           </div>

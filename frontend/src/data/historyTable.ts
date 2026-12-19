@@ -143,7 +143,7 @@ function plan(q: HistoryQuery, isAdmin: boolean): Plan {
       build: () =>
         supabase
           .from("occupancy_hourly")
-          .select("*", { count: "exact" })
+          .select("bucket_local,max_count,occupied,avg_fps,samples", { count: "exact" })
           .eq("room_id", roomId)
           .gte("bucket_local", localStart(from))
           .lt("bucket_local", localEnd(to))
@@ -204,7 +204,10 @@ function plan(q: HistoryQuery, isAdmin: boolean): Plan {
       build: () =>
         supabase
           .from(view)
-          .select("*", { count: "exact" })
+          .select(
+            "bucket_local,voltage_v,current_a,frequency_hz,active_power_w,energy_kwh,samples",
+            { count: "exact" },
+          )
           .eq("room_id", roomId)
           .gte("bucket_local", localStart(from))
           .lt("bucket_local", localEnd(to))

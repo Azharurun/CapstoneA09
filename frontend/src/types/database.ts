@@ -17,12 +17,20 @@ export interface Course { course_id: number; course_code: string | null; course_
 
 export interface DoorState { ts?: string; locked: boolean; door_closed: boolean }
 
+export interface LightState {
+  ts?: string;
+  lux?: number;
+  front?: boolean;
+  back?: boolean;
+  bypass?: boolean;
+}
+
 export interface RoomLatest {
   room_id: number; room_code: string; room_name: string;
   person_count: number | null; occupied: boolean | null; occupancy_at: string | null;
   temperature_c: number | null; humidity_rh: number | null; env_at: string | null;
   active_power_w: number | null; energy_kwh: number | null; power_at: string | null;
-  door_state: DoorState | null; light_state: unknown; ac_state: unknown;
+  door_state: DoorState | null; light_state: LightState | null; ac_state: unknown;
 }
 
 export interface NodeHealth { room_id: number; node: string; online: boolean; last_seen: string | null }

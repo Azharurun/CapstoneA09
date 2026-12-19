@@ -40,8 +40,14 @@ export default function Schedule() {
   const { rooms, room, setRoomId, reloadRooms } = useRoom();
   const { profile } = useAuth();
   const isAdmin = profile?.role === "admin";
-  const list = useQuery(() => fetchSchedules(room.room_id), [room.room_id]);
-  const courses = useQuery(fetchCourses, []);
+  const list = useQuery(() => fetchSchedules(room.room_id), [room.room_id], {
+    key: `schedules:${room.room_id}`,
+    staleTimeMs: 60_000,
+  });
+  const courses = useQuery(fetchCourses, [], {
+    key: "courses:all",
+    staleTimeMs: 5 * 60_000,
+  });
 
   // ---------------- 1. Tambah & Hapus ruang ----------------
   const [tampilRuang, setTampilRuang] = useState(false);
@@ -344,15 +350,11 @@ export default function Schedule() {
         <form
           className="bg-white border border-line rounded-[14px] p-[19px] shadow-[0_3px_10px_#1a31500a] mb-4"
           onSubmit={onTambahRuang}
-          style={{ marginBottom: 16 }}
         >
           <div className="text-[14px] md:text-[16px] font-bold text-ink mb-[6px]">
             Tambah ruang
           </div>
-          <div
-            className="grid grid-cols-1 md:grid-cols-2 gap-[14px] mt-4"
-            style={{ marginTop: 15 }}
-          >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-[14px] mt-4">
             <div className="mb-[14px]">
               <label className="block text-xs text-muted mb-[6px]">
                 Kode ruang
@@ -403,10 +405,7 @@ export default function Schedule() {
         </form>
       )}
 
-      <div
-        className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.8fr)] gap-4 mb-4"
-        style={{ marginBottom: 16 }}
-      >
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.8fr)] gap-4 mb-4">
         <form
           className="bg-white border border-line rounded-[14px] p-[19px] shadow-[0_3px_10px_#1a31500a]"
           onSubmit={onSimpanAc}
@@ -417,10 +416,7 @@ export default function Schedule() {
           <div className="text-xs text-muted">
             Ditetapkan sekali untuk ruang ini.
           </div>
-          <div
-            className="grid grid-cols-1 md:grid-cols-2 gap-[14px] mt-4"
-            style={{ marginTop: 15 }}
-          >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-[14px] mt-4">
             <div className="mb-[14px]">
               <label className="block text-xs text-muted mb-[6px]">
                 Jadwal ON
@@ -485,7 +481,6 @@ export default function Schedule() {
             className="mt-3.5 py-[9px] px-[11px] bg-blue border border-blue text-white rounded-lg font-bold text-xs cursor-pointer hover:brightness-95 disabled:opacity-60 transition-all"
             type="submit"
             disabled={busyAc}
-            style={{ marginTop: 14 }}
           >
             {busyAc ? "Menyimpan…" : "Simpan pengaturan AC"}
           </button>
@@ -549,11 +544,8 @@ export default function Schedule() {
               ? "Ubah jadwal mata kuliah"
               : "Tambah jadwal mata kuliah"}
           </div>
-          <div
-            className="grid grid-cols-1 md:grid-cols-2 gap-[14px] mt-4"
-            style={{ marginTop: 15 }}
-          >
-            <div className="mb-[14px]" style={{ gridColumn: "1 / -1" }}>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-[14px] mt-4">
+            <div className="mb-[14px] col-span-full">
               <label className="block text-xs text-muted mb-[6px]">
                 Mata kuliah
               </label>
@@ -623,10 +615,7 @@ export default function Schedule() {
                 className="w-full p-[11px] border border-[#ccd6e3] rounded-lg text-xs text-ink bg-white focus:outline-none focus:border-blue"
               />
             </div>
-            <div
-              className="mb-[14px] mt-1.5"
-              style={{ gridColumn: "1 / -1", marginTop: 6 }}
-            >
+            <div className="mb-[14px] mt-1.5 col-span-full">
               <label className="block text-xs font-semibold text-ink mb-0.5">
                 Kelengkapan Pouch Kelas
               </label>

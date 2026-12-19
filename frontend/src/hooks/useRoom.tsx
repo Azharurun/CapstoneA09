@@ -18,7 +18,7 @@ const CACHE_KEY_SELECTED_ROOM = "cem_selected_room_id";
 
 /** Menyimpan ruang yang dipilih; dipakai bersama oleh semua halaman. Children hanya dirender bila ada ruang. */
 export function RoomProvider({ children }: { children: ReactNode }) {
-  const q = useQuery(fetchRooms, []);
+  const q = useQuery(fetchRooms, [], { key: "rooms:all", staleTimeMs: 60_000 });
 
   // Baca daftar ruang tersimpan dari cache agar langsung dapat dirender saat refresh
   const [cachedRooms, setCachedRooms] = useState<Room[]>(() => {

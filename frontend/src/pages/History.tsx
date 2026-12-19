@@ -4,7 +4,6 @@ import {
   EXPORT_LIMIT,
   fetchHistoryAll,
   fetchHistoryPage,
-  fetchHistorySummary,
   HistoryQuery,
   HistoryTab,
   PAGE_SIZE,
@@ -69,11 +68,6 @@ export default function History() {
         : fetchHistoryPage(query, isAdmin, page),
     [room.room_id, isAdmin, tab, resolution, from, to, page],
   );
-  const summary = useQuery(
-    async () =>
-      rangeError ? null : fetchHistorySummary(room.room_id, from, to),
-    [room.room_id, from, to],
-  );
 
   // Ganti ruang/tab/rentang: kembali ke halaman 1 dan hapus penanda data baru.
   useEffect(() => {
@@ -99,7 +93,6 @@ export default function History() {
   const reload = () => {
     setNewData(false);
     void table.reload();
-    void summary.reload();
   };
 
   const total = table.data?.total ?? 0;
@@ -108,7 +101,6 @@ export default function History() {
   const startIdx = (currentPage - 1) * PAGE_SIZE;
   const rows = table.data?.rows ?? [];
   const head = table.data?.head ?? [];
-  const S = summary.data;
 
   async function exportCsv() {
     setExporting(true);
@@ -194,9 +186,9 @@ export default function History() {
           {rangeError}
         </div>
       )}
-      {(table.error || summary.error) && (
+      {table.error && (
         <div className="bg-[#fff5e5] text-[#815414] p-[12px_14px] rounded-[10px] text-xs my-3">
-          Gagal memuat riwayat: {table.error ?? summary.error}
+          Gagal memuat riwayat: {table.error}
         </div>
       )}
 
@@ -223,10 +215,7 @@ export default function History() {
           ))}
         </div>
 
-        <div
-          className="flex items-center gap-2 flex-wrap my-3.5 mb-3"
-          style={{ margin: "14px 0 12px" }}
-        >
+        <div className="flex items-center gap-2 flex-wrap mt-3.5 mb-3">
           {resOptions.length > 0 && (
             <select
               aria-label="Resolusi data"
@@ -250,7 +239,7 @@ export default function History() {
               Ada data baru • Muat ulang
             </button>
           )}
-          <span style={{ flex: 1 }} />
+          <span className="flex-1" />
           <button
             type="button"
             className="border border-[#ccd6e3] bg-white rounded-lg py-[9px] px-[11px] text-xs text-ink font-bold cursor-pointer hover:brightness-95 disabled:opacity-60 disabled:cursor-not-allowed transition-all"
@@ -261,11 +250,7 @@ export default function History() {
           </button>
         </div>
         {exportMsg && (
-          <div
-            className="text-xs text-muted mb-2.5"
-            style={{ marginBottom: 10 }}
-            aria-live="polite"
-          >
+          <div className="text-xs text-muted mb-2.5" aria-live="polite">
             {exportMsg}
           </div>
         )}

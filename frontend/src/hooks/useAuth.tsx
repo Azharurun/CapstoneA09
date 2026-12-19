@@ -2,6 +2,7 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, 
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import type { Profile } from "../types/database";
+import { clearQueryCache } from "./useQuery";
 
 interface AuthState {
   session: Session | null;
@@ -16,9 +17,11 @@ interface AuthState {
 const Ctx = createContext<AuthState | null>(null);
 
 const CACHE_KEY_PROFILE = "cem_cached_profile";
+const CACHE_KEY_PROFILE_AT = "cem_cached_profile_at";
 const CACHE_KEY_USER = "cem_cached_user";
 const CACHE_KEY_SESSION_DEADLINE = "cem_app_session_deadline";
 const SESSION_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+const PROFILE_TTL_MS = 5 * 60 * 1000;
 
 function readSessionDeadline(): number | null {
   try {
@@ -47,9 +50,23 @@ function isSessionExpired(): boolean {
   return deadline === null || Date.now() >= deadline;
 }
 
+function readCachedProfile(): { profile: Profile; updatedAt: number } | null {
+  try {
+    const raw = localStorage.getItem(CACHE_KEY_PROFILE);
+    if (!raw) return null;
+    const profile = JSON.parse(raw) as Profile;
+    const updatedAt = Number(localStorage.getItem(CACHE_KEY_PROFILE_AT) ?? 0);
+    return { profile, updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0 };
+  } catch {
+    return null;
+  }
+}
+
 function clearAuthCache() {
+  clearQueryCache();
   try {
     localStorage.removeItem(CACHE_KEY_PROFILE);
+    localStorage.removeItem(CACHE_KEY_PROFILE_AT);
     localStorage.removeItem(CACHE_KEY_USER);
     localStorage.removeItem(CACHE_KEY_SESSION_DEADLINE);
     localStorage.removeItem("cem_cached_expires_at");
@@ -59,43 +76,21 @@ function clearAuthCache() {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const expired = isSessionExpired();
-  if (expired) {
-    clearAuthCache();
-  }
-
   const [profile, setProfile] = useState<Profile | null>(() => {
-    if (expired) return null;
-    try {
-      const s = localStorage.getItem(CACHE_KEY_PROFILE);
-      return s ? (JSON.parse(s) as Profile) : null;
-    } catch {
-      return null;
-    }
+    if (isSessionExpired()) return null;
+    return readCachedProfile()?.profile ?? null;
   });
 
-  const [session, setSession] = useState<Session | null>(() => {
-    if (expired) return null;
-    try {
-      const s = localStorage.getItem(CACHE_KEY_USER);
-      return s ? ({ user: JSON.parse(s) } as unknown as Session) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const [loading, setLoading] = useState<boolean>(() => {
-    if (expired) return true;
-    try {
-      return !localStorage.getItem(CACHE_KEY_PROFILE);
-    } catch {
-      return true;
-    }
-  });
-
+  // Jangan menghidrasi Session palsu dari localStorage; gunakan sesi asli dari Supabase.
+  const [session, setSession] = useState<Session | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
   const [notice, setNotice] = useState<string | null>(null);
-  const [sessionDeadline, setSessionDeadline] = useState<number | null>(() => readSessionDeadline());
+  const [sessionDeadline, setSessionDeadline] = useState<number | null>(() =>
+    isSessionExpired() ? null : readSessionDeadline(),
+  );
   const sessionEnding = useRef(false);
+  const profileRef = useRef<Profile | null>(profile);
+  profileRef.current = profile;
 
   const expireSession = useCallback(async () => {
     if (sessionEnding.current) return;
@@ -115,7 +110,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    let initialized = false;
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (event === "INITIAL_SESSION") {
+        initialized = true;
+      }
+
       if (!s || event === "SIGNED_OUT") {
         setSession(null);
         setProfile(null);
@@ -130,10 +130,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         deadline = startSessionDeadline();
       }
 
-      if (deadline === null) {
+      if (deadline === null || Date.now() >= deadline) {
+        if (event === "INITIAL_SESSION") {
+          void expireSession();
+          return;
+        }
         setSession(null);
         setProfile(null);
-        if (event === "SIGNED_IN") setLoading(false);
+        setLoading(false);
         return;
       }
 
@@ -143,8 +147,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     const initializeSession = async () => {
+      // Beri kesempatan event INITIAL_SESSION menyelesaikan inisialisasi tanpa panggilan ganda.
+      await Promise.resolve();
+      if (cancelled || initialized) return;
+
       const { data, error } = await supabase.auth.getSession();
-      if (cancelled) return;
+      if (cancelled || initialized) return;
       if (error) {
         console.error("Gagal memeriksa sesi Supabase.", error);
         setLoading(false);
@@ -207,14 +215,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [session?.user?.id, sessionDeadline, expireSession]);
 
-  // Muat profil (role, is_active) setiap sesi berubah. Tabel: profiles (policy: baca milik sendiri).
+  // Muat profil (role, is_active) setiap user berubah, atau gunakan cache bila masih segar (< 5 menit).
   useEffect(() => {
-    if (!session?.user?.id) return;
+    const userId = session?.user?.id;
+    if (!userId) return;
+
+    const cached = readCachedProfile();
+    if (
+      cached &&
+      cached.profile.id === userId &&
+      cached.profile.is_active &&
+      Date.now() - cached.updatedAt < PROFILE_TTL_MS
+    ) {
+      if (!profileRef.current || profileRef.current.id !== userId) {
+        setProfile(cached.profile);
+      }
+      setLoading(false);
+      return;
+    }
+
     let cancelled = false;
     (async () => {
-      if (!profile) setLoading(true);
+      if (!profileRef.current || profileRef.current.id !== userId) {
+        setLoading(true);
+      }
       const { data, error } = await supabase
-        .from("profiles").select("id,name,role,is_active").eq("id", session.user.id).maybeSingle();
+        .from("profiles")
+        .select("id,name,role,is_active")
+        .eq("id", userId)
+        .maybeSingle();
       if (cancelled) return;
       if (error || !data || !data.is_active) {
         // >>> UBAH MANUAL: pesan ini tampil jika admin belum mengaktifkan akun (lihat seed.sql, bagian bootstrap).
@@ -227,9 +256,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(p);
         try {
           localStorage.setItem(CACHE_KEY_PROFILE, JSON.stringify(p));
-          if (session.user.email) {
-            localStorage.setItem(CACHE_KEY_USER, JSON.stringify({ id: session.user.id, email: session.user.email }));
-          }
+          localStorage.setItem(CACHE_KEY_PROFILE_AT, String(Date.now()));
         } catch {}
       }
       setLoading(false);
@@ -265,7 +292,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearAuthCache();
   }, []);
 
-  const value = useMemo(() => ({ session, profile, loading, notice, signIn, signOut }), [session, profile, loading, notice, signIn, signOut]);
+  const value = useMemo(
+    () => ({ session, profile, loading, notice, signIn, signOut }),
+    [session, profile, loading, notice, signIn, signOut],
+  );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

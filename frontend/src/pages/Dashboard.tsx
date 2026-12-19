@@ -1,16 +1,23 @@
-import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  CalendarClock,
+  Camera,
+  ThermometerSun,
+  Zap,
+} from "lucide-react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import EnergyTrendChart from "../components/EnergyTrendChart";
 import { sendDoorCommand, waitCommand } from "../data/commands";
 import { DashboardEnergyPeriod, fetchDashboardTrend } from "../data/energy";
-import { fetchHistory } from "../data/history";
-import { fetchRoomLatest } from "../data/latest";
+import { fetchRecentActivity } from "../data/history";
 import { fetchSchedules } from "../data/schedules";
 import { useAuth } from "../hooks/useAuth";
 import { useNow } from "../hooks/useNow";
 import { useQuery } from "../hooks/useQuery";
-import { useRealtime } from "../hooks/useRealtime";
 import { useRoom } from "../hooks/useRoom";
+import { useRoomTelemetry } from "../hooks/useRoomTelemetry";
+import { useVisibilityInterval } from "../hooks/useVisibilityInterval";
 import { kelasHariIni } from "../lib/activeSchedule";
 import { CONFIG } from "../lib/config";
 import { daysLabel, hhmm, toMin } from "../lib/schedule";
@@ -22,9 +29,45 @@ import {
   minutesNow,
   todayLocal,
 } from "../lib/time";
+import { isGatewayStale } from "../utils/gatewayHealth";
 
 const AMBER = "#c98420";
 const GREY = "#6d7d91";
+
+const NODE_SHORTCUTS = [
+  {
+    title: "Kamera & Jumlah Orang",
+    targetLabel: "Menu Lingkungan",
+    path: "/okupansi",
+    icon: Camera,
+    accent: "#168873",
+    bg: "#e8f7f0",
+  },
+  {
+    title: "Suhu, Cahaya & Lampu",
+    targetLabel: "Menu Lingkungan",
+    path: "/okupansi",
+    icon: ThermometerSun,
+    accent: "#c98420",
+    bg: "#fff5e5",
+  },
+  {
+    title: "Jadwal & Kontrol AC",
+    targetLabel: "Menu Jadwal",
+    path: "/jadwal",
+    icon: CalendarClock,
+    accent: "#2e6fd9",
+    bg: "#edf4ff",
+  },
+  {
+    title: "Listrik & Konsumsi Energi",
+    targetLabel: "Menu Energi",
+    path: "/energi",
+    icon: Zap,
+    accent: "#7962cc",
+    bg: "#f3f0ff",
+  },
+];
 
 export default function Dashboard() {
   const nav = useNavigate();
@@ -36,35 +79,41 @@ export default function Dashboard() {
   const [energyPeriod, setEnergyPeriod] =
     useState<DashboardEnergyPeriod>("day");
 
-  const latest = useQuery(() => fetchRoomLatest(roomId), [roomId]);
+  const {
+    latest: L,
+    latestLoading,
+    latestError,
+    health: healthData,
+    reloadLatest,
+  } = useRoomTelemetry();
   const chart = useQuery(
     () => fetchDashboardTrend(roomId, energyPeriod),
     [roomId, energyPeriod],
+    {
+      key: `energy_trend:${roomId}:${energyPeriod}`,
+      staleTimeMs: energyPeriod === "day" ? 30_000 : 5 * 60_000,
+    },
   );
-  const sched = useQuery(() => fetchSchedules(roomId), [roomId]);
-  const recent = useQuery(
-    () => fetchHistory(roomId, room.room_code, false),
-    [roomId],
-  );
-
-  // Hanya subscribe ke tabel yang benar-benar butuh respons instan (< 2 detik)
-  useRealtime(["device_state", "node_status", "commands"], roomId, () => {
-    void latest.reload();
+  const sched = useQuery(() => fetchSchedules(roomId), [roomId], {
+    key: `schedules:${roomId}`,
+    staleTimeMs: 60_000,
+  });
+  const recent = useQuery(() => fetchRecentActivity(roomId), [roomId], {
+    key: `recent_activity:${roomId}`,
+    staleTimeMs: 30_000,
   });
 
-  // Untuk grafik/angka sensor (occupancy, suhu, daya), cukup fetch ulang tiap 20 detik
-  useEffect(() => {
-    const interval = setInterval(() => {
-      void latest.reload();
+  // Refresh grafik tren energi: lebih sering untuk harian, jarang untuk mingguan/bulanan.
+  useVisibilityInterval(
+    () => {
       void chart.reload();
-    }, 20000);
-    return () => clearInterval(interval);
-  }, [roomId, energyPeriod]);
+    },
+    energyPeriod === "day" ? 60_000 : 5 * 60_000,
+  );
 
   const [pending, setPending] = useState(false);
   const [cmdError, setCmdError] = useState<string | null>(null);
 
-  const L = latest.data;
   const stale = (iso?: string | null) =>
     !iso || (now - Date.parse(iso)) / 1000 > CONFIG.staleSeconds;
   const kelas = kelasHariIni(sched.data ?? []);
@@ -124,9 +173,7 @@ export default function Dashboard() {
 
   // ---- Daya ----
   const powerText =
-    L?.active_power_w == null
-      ? "—"
-      : `${(L.active_power_w / 1000).toFixed(2)} kW`;
+    L?.active_power_w == null ? "—" : `${L.active_power_w.toFixed(2)}W`;
   const powerStatus = stale(L?.power_at)
     ? L?.power_at
       ? "Data kedaluwarsa"
@@ -135,13 +182,32 @@ export default function Dashboard() {
 
   // ---- Pintu ----
   const door = L?.door_state ?? null;
+  const node2Health = healthData?.find((h) => h.node === "node2");
+  const isNode2Offline = healthData != null && !node2Health?.online;
+  const gatewayStale = (!latestLoading || L != null) && isGatewayStale(L, now);
+  const doorOfflineOrStale = isNode2Offline || gatewayStale;
   const locked = door ? door.locked : null;
-  const doorText =
-    locked == null ? "Tidak diketahui" : locked ? "Terkunci" : "Terbuka";
-  const doorColor = locked == null ? GREY : locked ? "#168873" : AMBER;
-  const doorSub = door
-    ? `${door.door_closed ? "Pintu tertutup" : "Pintu terbuka"}`
-    : "status belum diterima";
+  const solenoidText =
+    locked == null
+      ? "Tidak diketahui"
+      : locked
+        ? "Selenoid Terkunci"
+        : "Selenoid Terbuka";
+  const doorSub =
+    !door || !doorOfflineOrStale
+      ? solenoidText
+      : `${solenoidText} • ${door.ts ? agoText(door.ts, now) : "waktu tidak tersedia"}`;
+  const doorColor =
+    !door || locked == null || doorOfflineOrStale
+      ? GREY
+      : locked
+        ? "#168873"
+        : AMBER;
+  const doorText = !door
+    ? "status belum diterima"
+    : door.door_closed
+      ? "Pintu tertutup"
+      : "Pintu terbuka";
 
   async function toggleDoor() {
     setCmdError(null);
@@ -155,7 +221,7 @@ export default function Dashboard() {
       const res = await waitCommand(id);
       if (res.status === "failed")
         setCmdError(`Perintah gagal: ${res.error ?? "tidak diketahui"}`);
-      await latest.reload();
+      await reloadLatest();
     } catch (e) {
       setCmdError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -174,7 +240,7 @@ export default function Dashboard() {
     schedule: "Jadwal ruang diperbarui",
   };
 
-  const err = latest.error ?? chart.error ?? sched.error ?? recent.error;
+  const err = latestError ?? chart.error ?? sched.error ?? recent.error;
 
   return (
     <section id="dashboard" className="block">
@@ -208,6 +274,7 @@ export default function Dashboard() {
       )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-[14px] mb-4">
+        {/* Okupansi */}
         <div className="bg-white border border-line rounded-[14px] p-3.5 sm:p-[19px] shadow-[0_3px_10px_#1a31500a]">
           <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
             OKUPANSI
@@ -220,9 +287,14 @@ export default function Dashboard() {
           </div>
           <div className="text-[10px] text-muted mt-1">{occSub}</div>
         </div>
+
+        {/* Suhu ruangan */}
         <div className="bg-white border border-line rounded-[14px] p-3.5 sm:p-[19px] shadow-[0_3px_10px_#1a31500a]">
-          <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
+          <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase flex justify-between">
             SUHU RUANGAN
+            <div className="text-[10px] text-muted">
+              Setpoint {setpointText}
+            </div>
           </div>
           <div className="text-[20px] md:text-[24px] font-extrabold my-2 sm:my-[12px] mb-[5px] sm:mb-[7px] text-ink">
             {tempText}
@@ -231,9 +303,11 @@ export default function Dashboard() {
             {tempStatus}
           </div>
           <div className="text-[10px] text-muted mt-1">
-            Setpoint {setpointText}
+            {agoText(L?.env_at, now)}
           </div>
         </div>
+
+        {/* DAYA */}
         <div className="bg-white border border-line rounded-[14px] p-3.5 sm:p-[19px] shadow-[0_3px_10px_#1a31500a]">
           <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
             DAYA AKTIF
@@ -241,19 +315,26 @@ export default function Dashboard() {
           <div className="text-[20px] md:text-[24px] font-extrabold my-2 sm:my-[12px] mb-[5px] sm:mb-[7px] text-ink">
             {powerText}
           </div>
-          <div style={{ color: "#7962cc" }} className="font-bold text-xs">
-            {powerStatus}
-          </div>
+          <div className="font-bold text-xs text-[#7962cc]">{powerStatus}</div>
           <div className="text-[10px] text-muted mt-1">
             {agoText(L?.power_at, now)}
           </div>
         </div>
         <div className="bg-white border border-line rounded-[14px] p-3.5 sm:p-[19px] shadow-[0_3px_10px_#1a31500a]">
-          <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
-            STATUS PINTU
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-extrabold text-muted tracking-[0.5px] uppercase">
+              STATUS PINTU
+            </div>
+            {door && doorOfflineOrStale && (
+              <span className="inline-block py-0.5 px-2 rounded-full font-bold text-[10px] shrink-0 bg-[#f1f5f9] text-[#6d7d91]">
+                Data terakhir
+              </span>
+            )}
           </div>
           <div
-            className="text-[20px] md:text-[24px] font-extrabold my-2 sm:my-[12px] mb-[5px] sm:mb-[7px]"
+            className={`text-[20px] md:text-[24px] font-extrabold my-2 sm:my-[12px] mb-[5px] sm:mb-[7px] ${
+              door && doorOfflineOrStale ? "opacity-60" : ""
+            }`}
             style={{ color: doorColor }}
           >
             {doorText}
@@ -262,28 +343,12 @@ export default function Dashboard() {
           <button
             className={`w-full mt-2.5 py-[9px] px-[11px] rounded-lg font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5 transition-all ${
               locked === false
-                ? "bg-white border border-[#c98420] text-[#815414]"
+                ? "bg-white border border-warn text-[#815414]"
                 : "bg-blue border border-blue text-white"
             }`}
             type="button"
             disabled={pending}
             onClick={() => void toggleDoor()}
-            style={{
-              marginTop: 10,
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: 6,
-              fontWeight: 700,
-              ...(locked === false
-                ? { background: "#fff", borderColor: AMBER, color: "#815414" }
-                : {
-                    background: "var(--blue)",
-                    borderColor: "var(--blue)",
-                    color: "#fff",
-                  }),
-            }}
           >
             <span>
               {pending
@@ -294,13 +359,49 @@ export default function Dashboard() {
             </span>
           </button>
           {cmdError && (
-            <div
-              className="text-[10px] text-[#b54747] mt-2"
-              style={{ marginTop: 8 }}
-            >
-              {cmdError}
-            </div>
+            <div className="text-[10px] text-[#b54747] mt-2">{cmdError}</div>
           )}
+        </div>
+      </div>
+
+      {/* Pintasan menu untuk pengguna awam menuju halaman detail tiap perangkat/sensor */}
+      <div className="mb-4">
+        <div className="text-xs font-bold text-ink mb-2">
+          Akses Cepat Monitoring Ruangan
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-[14px]">
+          {NODE_SHORTCUTS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.title}
+                type="button"
+                onClick={() => nav(item.path)}
+                className="text-left bg-white border border-line rounded-[14px] p-3.5 sm:p-4 shadow-[0_3px_10px_#1a31500a] hover:border-blue/50 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-2.5 group"
+              >
+                <div className="flex items-start gap-2.5">
+                  <div
+                    className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: item.bg, color: item.accent }}
+                  >
+                    <Icon size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-ink leading-snug">
+                      {item.title}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] font-bold text-blue pt-1 border-t border-[#eef2f7]">
+                  <span>{item.targetLabel}</span>
+                  <ArrowRight
+                    size={13}
+                    className="group-hover:translate-x-0.5 transition-transform"
+                  />
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -349,17 +450,17 @@ export default function Dashboard() {
               Status Jadwal AC
             </div>
             <span
-              className="inline-block py-0.5 px-2.5 rounded-full font-bold text-[10px]"
-              style={{
-                backgroundColor: isAcScheduledOn ? "#e8f7f0" : "#f1f5f9",
-                color: isAcScheduledOn ? "#168873" : "#64748b",
-              }}
+              className={`inline-block py-0.5 px-2.5 rounded-full font-bold text-[10px] ${
+                isAcScheduledOn
+                  ? "bg-[#e8f7f0] text-teal"
+                  : "bg-[#f1f5f9] text-[#64748b]"
+              }`}
             >
               {isAcScheduledOn ? "Terjadwal ON" : "Terjadwal OFF"}
             </span>
           </div>
           <div className="text-xs text-muted mb-3">
-            Otomatisasi AC berdasarkan jadwal aktif &amp; 
+            Otomatisasi AC berdasarkan jadwal aktif &amp;
           </div>
           <div className="flex justify-between gap-3 py-[11px] border-b border-[#eef2f7] text-xs">
             <span className="text-muted">Suhu Ruang Saat Ini</span>
@@ -382,10 +483,7 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div
-        className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.8fr)] gap-4 mt-4"
-        style={{ marginTop: 16 }}
-      >
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.3fr)_minmax(300px,0.8fr)] gap-4 mt-4">
         <div className="bg-white border border-line rounded-[14px] p-[19px] shadow-[0_3px_10px_#1a31500a]">
           <div className="text-[14px] md:text-[16px] font-bold text-ink mb-[6px]">
             Jadwal ruang

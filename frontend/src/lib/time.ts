@@ -4,9 +4,32 @@ export const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "A
 export const MONTHS_FULL = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 const pad = (n: number) => String(n).padStart(2, "0");
 
+// Cache instance Intl.DateTimeFormat di level modul agar tidak dibuat ulang di setiap render/baris ekspor CSV.
+const fmtDateIso = new Intl.DateTimeFormat("en-CA", { timeZone: CONFIG.timeZone });
+const fmtTimeHm = new Intl.DateTimeFormat("en-GB", {
+  timeZone: CONFIG.timeZone,
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+const fmtTimeHms = new Intl.DateTimeFormat("en-GB", {
+  timeZone: CONFIG.timeZone,
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+const fmtLongId = new Intl.DateTimeFormat("id-ID", {
+  timeZone: CONFIG.timeZone,
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+
 /** Tanggal hari ini pada zona waktu CONFIG.timeZone, format YYYY-MM-DD. */
 export function todayLocal(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: CONFIG.timeZone }).format(now);
+  return fmtDateIso.format(now);
 }
 
 export function addDays(dateStr: string, n: number): string {
@@ -33,7 +56,7 @@ export function isoDow(dateStr: string): number {
 
 /** Menit sejak 00:00 pada zona waktu CONFIG.timeZone. */
 export function minutesNow(now: Date = new Date()): number {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: CONFIG.timeZone, hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(now);
+  const parts = fmtTimeHm.formatToParts(now);
   const h = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
   const m = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
   return h * 60 + m;
@@ -41,27 +64,21 @@ export function minutesNow(now: Date = new Date()): number {
 
 /** Jam HH:mm:ss dari timestamp ISO (zona CONFIG.timeZone), gaya prototipe "10:42:18". */
 export function fmtClock(iso: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: CONFIG.timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(new Date(iso));
+  return fmtTimeHms.format(new Date(iso));
 }
 
 /** Tanggal + jam dari timestamp ISO, mis. "05 Nov 2026 10:42:18". */
 export function fmtDateTime(iso: string, withSeconds = true): string {
   const d = new Date(iso);
-  const date = new Intl.DateTimeFormat("en-CA", { timeZone: CONFIG.timeZone }).format(d);
+  const date = fmtDateIso.format(d);
   const [y, mo, da] = date.split("-").map(Number);
-  const clock = new Intl.DateTimeFormat("en-GB", {
-    timeZone: CONFIG.timeZone,
-    hour: "2-digit",
-    minute: "2-digit",
-    ...(withSeconds ? { second: "2-digit" } : {}),
-    hour12: false,
-  }).format(d);
+  const clock = (withSeconds ? fmtTimeHms : fmtTimeHm).format(d);
   return `${pad(da)} ${MONTHS_SHORT[mo - 1]} ${y} ${clock}`;
 }
 
 /** Tanggal panjang gaya prototipe: "Minggu, 11 Oktober 2026". */
 export function fmtDateLong(now: Date = new Date()): string {
-  return new Intl.DateTimeFormat("id-ID", { timeZone: CONFIG.timeZone, weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+  return fmtLongId.format(now);
 }
 
 /** Memecah "2026-11-05T10:00:00" (timestamp tanpa zona dari view SQL) tanpa konversi zona waktu. */

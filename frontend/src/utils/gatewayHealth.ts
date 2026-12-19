@@ -83,10 +83,27 @@ function isAnyTimestampFresh(
 }
 
 /**
+ * Menentukan apakah bridge/gateway dianggap mati/stale berdasarkan
+ * telemetri berkala utama (power_at/energy_at, occupancy_at, env_at).
+ */
+export function isGatewayStale(
+  latest: RoomLatest | null | undefined,
+  now: number,
+): boolean {
+  if (!latest) return true;
+  return !isAnyTimestampFresh(
+    [latest.power_at, latest.occupancy_at, latest.env_at],
+    now,
+  );
+}
+
+/**
  * Menentukan status ONLINE/OFFLINE tiap node:
  * 1. Periksa status `online` pada view `node_health` terlebih dahulu.
- * 2. Jika `online` bernilai true (belum ada perubahan status offline), cek stale 3 menit
- *    dari data telemetri terbaru maupun `last_seen` untuk semua node.
+ * 2. Untuk `node2` (event-driven / tidak berkala), status tetap `online` selama
+ *    `node_health.online` bernilai true dan bridge aktif (`!isGatewayStale`).
+ * 3. Untuk node telemetri berkala (`node1cv`, `node1ir`, `node3`), cek stale 3 menit
+ *    dari data telemetri terbaru maupun `last_seen`.
  */
 export function getGatewayNodeStatus(
   key: GatewayNodeKey,
@@ -97,6 +114,9 @@ export function getGatewayNodeStatus(
   const healthRow = health?.find((h) => h.node === key);
   if (!healthRow?.online) {
     return "offline";
+  }
+  if (key === "node2") {
+    return isGatewayStale(latest, now) ? "offline" : "online";
   }
   const timestamps = getNodeTimestamps(key, latest, healthRow);
   return isAnyTimestampFresh(timestamps, now) ? "online" : "offline";

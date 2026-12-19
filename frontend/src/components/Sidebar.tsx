@@ -1,10 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { fetchNodeHealth, fetchRoomLatest } from "../data/latest";
 import { useNow } from "../hooks/useNow";
-import { useQuery } from "../hooks/useQuery";
-import { useRealtime } from "../hooks/useRealtime";
 import { useRoom } from "../hooks/useRoom";
+import { useRoomTelemetry } from "../hooks/useRoomTelemetry";
 import type { NodeHealth, RoomLatest } from "../types/database";
 import {
   GATEWAY_NODES,
@@ -34,7 +32,7 @@ const TABS: {
   adminOnly?: boolean;
 }[] = [
   { path: "/", icon: <LayoutDashboard size={12} />, label: "Dashboard" },
-  { path: "/okupansi", icon: <Disc size={12} />, label: "Okupansi" },
+  { path: "/okupansi", icon: <Disc size={12} />, label: "Lingkungan" },
   { path: "/energi", icon: <Zap size={12} />, label: "Energi" },
   { path: "/jadwal", icon: <Calendar size={12} />, label: "Jadwal" },
   { path: "/riwayat", icon: <Logs size={12} />, label: "Riwayat" },
@@ -110,23 +108,7 @@ export default function Sidebar() {
   const { room } = useRoom();
   const [mobileStatusOpen, setMobileStatusOpen] = useState(false);
   const now = useNow();
-  const latest = useQuery(() => fetchRoomLatest(room.room_id), [room.room_id]);
-  const health = useQuery(() => fetchNodeHealth(room.room_id), [room.room_id]);
-  useRealtime(["device_state", "node_status"], room.room_id, () => {
-    void latest.reload();
-    void health.reload();
-  });
-  // Muat ulang berkala agar data telemetri & status node terbaru tetap terpantau.
-  useEffect(() => {
-    const t = window.setInterval(() => {
-      void latest.reload();
-      void health.reload();
-    }, 30000);
-    return () => window.clearInterval(t);
-  }, [latest.reload, health.reload]);
-
-  const latestData = latest.data;
-  const healthList = health.data;
+  const { latest: latestData, health: healthList } = useRoomTelemetry();
   const nodeStates = GATEWAY_NODES.map((g) =>
     getGatewayNodeStatus(g.key, latestData, healthList, now),
   );
